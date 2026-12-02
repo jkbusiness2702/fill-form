@@ -1,0 +1,6 @@
+{
+  "name": "Smart Form Auto-Filler",
+  "description": "Desktop-grade smart form template editor and auto-filler with clipboard text/image recognition, millimeter-accurate positioning, and PDF export.",
+  "requestFramePermissions": ["clipboard-read", "clipboard-write"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

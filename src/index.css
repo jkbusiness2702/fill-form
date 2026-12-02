@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   PRINT STYLES FOR HIGH-FIDELITY FORM PRINTING
+   ========================================================================== */
+
+/* Hide print-only document during normal on-screen browsing */
+#printable-form-container {
+  display: none !important;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0mm;
+}
+
+@page :left {
+  margin: 0mm;
+}
+
+@page :right {
+  margin: 0mm;
+}
+
+@media print {
+  /* Force exact color reproduction across all browsers for backgrounds and borders */
+  *,
+  *::before,
+  *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
+    box-sizing: border-box !important;
+    text-shadow: none !important;
+    filter: none !important;
+  }
+
+  /* Reset layout constraints so multi-page documents print seamlessly without viewport truncation */
+  html,
+  body {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  #root,
+  #root > div {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    position: static !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    display: block !important;
+  }
+
+  /* Hide all interactive website UI elements:
+     Navigation, sidebars, buttons, toolbars, zoom controls, quick paste boxes, dialogs, modals */
+  nav,
+  header,
+  aside,
+  button,
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select,
+  .no-print,
+  [id*="nav"],
+  [id*="sidebar"],
+  [id*="toolbar"],
+  [id*="quick-jump"],
+  [id*="zoom-controls"],
+  [role="dialog"] {
+    display: none !important;
+  }
+
+  /* Hide the interactive main application view during print */
+  body > #root > div > main,
+  body > #root > div > nav {
+    display: none !important;
+  }
+
+  /* Display the high-fidelity printable form container */
+  #printable-form-container {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  /* Page styling and pagination rules */
+  .print-page {
+    display: block !important;
+    position: relative !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    margin: 0 auto !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .print-page-last,
+  .print-page:last-child {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  /* Disable printing URLs next to anchor tags */
+  a[href]:after {
+    content: none !important;
+  }
+}
