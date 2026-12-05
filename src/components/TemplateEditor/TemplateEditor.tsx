@@ -12,7 +12,10 @@ import {
   screenPxToMm, 
   snapToGridMm, 
   roundTo, 
-  formatWithUnit 
+  formatWithUnit,
+  rotateVector,
+  getRotatedBoundingBoxSize,
+  clampFieldToPaper
 } from '../../utils/units';
 import { Ruler } from './Ruler';
 import { FieldSidebar } from './FieldSidebar';
@@ -149,32 +152,25 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [gridSizeMm, setGridSizeMm] = useState<number>(5);
   const [cursorPos, setCursorPos] = useState<{ xMm: number; yMm: number }>({ xMm: 0, yMm: 0 });
+  const [rulerCursorPos, setRulerCursorPos] = useState<{ xMm: number; yMm: number }>({ xMm: 0, yMm: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [isResizing, setIsResizing] = useState<string | null>(null); // 'se' | 'e' | 's'
-  const [dragStart, setDragStart] = useState<{ mouseX: number; mouseY: number; initialX: number; initialY: number }>({
-    mouseX: 0,
-    mouseY: 0,
-    initialX: 0,
-    initialY: 0
-  });
-  const [resizeStart, setResizeStart] = useState<{
-    mouseX: number;
-    mouseY: number;
-    initialW: number;
-    initialH: number;
-    initialX: number;
-    initialY: number;
-  }>({
-    mouseX: 0,
-    mouseY: 0,
-    initialW: 0,
-    initialH: 0,
-    initialX: 0,
-    initialY: 0
-  });
+  const [isResizing, setIsResizing] = useState<'se' | 'e' | 's' | null>(null);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
-  const paperRef = useRef<HTMLDivElement>(null);
+  const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const interactionRef = useRef<{
+    mode: 'drag' | 'resize';
+    handle?: 'se' | 'e' | 's';
+    fieldId: string;
+    pageNumber: number;
+    mouseX: number;
+    mouseY: number;
+    initialX: number;
+    initialY: number;
+    initialW: number;
+    initialH: number;
+    fieldRotation: number;
+  } | null>(null);
 
   // Sync state if template prop changes
   useEffect(() => {
@@ -186,78 +182,143 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
   const selectedField = currentTemplate.fields.find(f => f.id === selectedFieldId) || null;
 
-  // Track mouse coordinates over paper in mm
-  const handlePaperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!paperRef.current) return;
-    const rect = paperRef.current.getBoundingClientRect();
-    const relPxX = e.clientX - rect.left;
-    const relPxY = e.clientY - rect.top;
+  const latestConfigRef = useRef({
+    zoom,
+    snapEnabled,
+    gridSizeMm,
+    widthMm: currentTemplate.widthMm,
+    heightMm: currentTemplate.heightMm,
+    pageRotations: currentTemplate.pageRotations
+  });
+  latestConfigRef.current = {
+    zoom,
+    snapEnabled,
+    gridSizeMm,
+    widthMm: currentTemplate.widthMm,
+    heightMm: currentTemplate.heightMm,
+    pageRotations: currentTemplate.pageRotations
+  };
 
-    const xMm = roundTo(screenPxToMm(relPxX, zoom), 1);
-    const yMm = roundTo(screenPxToMm(relPxY, zoom), 1);
+  // Track mouse coordinates over any page in mm (accounting for page rotation)
+  const handlePaperMouseMove = (pageNum: number, e: React.MouseEvent<HTMLDivElement>) => {
+    const pageEl = pageRefs.current[pageNum];
+    if (!pageEl) return;
+    const rect = pageEl.getBoundingClientRect();
+    const pageRot = currentTemplate.pageRotations?.[pageNum] || 0;
+    const rotSizeMm = getRotatedBoundingBoxSize(currentTemplate.widthMm, currentTemplate.heightMm, pageRot);
+
+    setRulerCursorPos({
+      xMm: Math.max(0, Math.min(rotSizeMm.width, roundTo(screenPxToMm(e.clientX - rect.left, zoom), 1))),
+      yMm: Math.max(0, Math.min(rotSizeMm.height, roundTo(screenPxToMm(e.clientY - rect.top, zoom), 1)))
+    });
+
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const localPx = rotateVector(e.clientX - centerX, e.clientY - centerY, -pageRot);
+    const pWidthPx = mmToScreenPx(currentTemplate.widthMm, zoom);
+    const pHeightPx = mmToScreenPx(currentTemplate.heightMm, zoom);
+
+    const xMm = roundTo(screenPxToMm(localPx.x + pWidthPx / 2, zoom), 1);
+    const yMm = roundTo(screenPxToMm(localPx.y + pHeightPx / 2, zoom), 1);
 
     setCursorPos({
       xMm: Math.max(0, Math.min(currentTemplate.widthMm, xMm)),
       yMm: Math.max(0, Math.min(currentTemplate.heightMm, yMm))
     });
-
-    // Handle Dragging
-    if (isDragging && selectedFieldId) {
-      const deltaPxX = e.clientX - dragStart.mouseX;
-      const deltaPxY = e.clientY - dragStart.mouseY;
-
-      const deltaMmX = screenPxToMm(deltaPxX, zoom);
-      const deltaMmY = screenPxToMm(deltaPxY, zoom);
-
-      let newX = dragStart.initialX + deltaMmX;
-      let newY = dragStart.initialY + deltaMmY;
-
-      if (snapEnabled) {
-        newX = snapToGridMm(newX, gridSizeMm);
-        newY = snapToGridMm(newY, gridSizeMm);
-      }
-
-      newX = Math.max(0, Math.min(currentTemplate.widthMm - 5, newX));
-      newY = Math.max(0, Math.min(currentTemplate.heightMm - 5, newY));
-
-      updateField({
-        ...selectedField!,
-        x: roundTo(newX, 1),
-        y: roundTo(newY, 1)
-      });
-    }
-
-    // Handle Resizing
-    if (isResizing && selectedFieldId && selectedField) {
-      const deltaPxX = e.clientX - resizeStart.mouseX;
-      const deltaPxY = e.clientY - resizeStart.mouseY;
-
-      const deltaMmX = screenPxToMm(deltaPxX, zoom);
-      const deltaMmY = screenPxToMm(deltaPxY, zoom);
-
-      let newW = resizeStart.initialW;
-      let newH = resizeStart.initialH;
-
-      if (isResizing.includes('e')) {
-        newW = resizeStart.initialW + deltaMmX;
-        if (snapEnabled) newW = snapToGridMm(newW, gridSizeMm);
-        newW = Math.max(5, newW);
-      }
-      if (isResizing.includes('s')) {
-        newH = resizeStart.initialH + deltaMmY;
-        if (snapEnabled) newH = snapToGridMm(newH, gridSizeMm);
-        newH = Math.max(3, newH);
-      }
-
-      updateField({
-        ...selectedField,
-        width: roundTo(newW, 1),
-        height: roundTo(newH, 1)
-      });
-    }
   };
 
+  // Global mousemove/mouseup during drag or resize so elements move smoothly to every edge & corner
+  useEffect(() => {
+    if (!isDragging && !isResizing) return;
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const active = interactionRef.current;
+      if (!active) return;
+
+      const cfg = latestConfigRef.current;
+      const pageRot = cfg.pageRotations?.[active.pageNumber] || 0;
+      const screenDeltaMmX = screenPxToMm(e.clientX - active.mouseX, cfg.zoom);
+      const screenDeltaMmY = screenPxToMm(e.clientY - active.mouseY, cfg.zoom);
+
+      if (active.mode === 'drag') {
+        const localDelta = rotateVector(screenDeltaMmX, screenDeltaMmY, -pageRot);
+        const rawX = active.initialX + localDelta.x;
+        const rawY = active.initialY + localDelta.y;
+        const clamped = clampFieldToPaper(
+          rawX,
+          rawY,
+          active.initialW,
+          active.initialH,
+          active.fieldRotation,
+          cfg.widthMm,
+          cfg.heightMm,
+          cfg.snapEnabled ? cfg.gridSizeMm : 0
+        );
+
+        setCurrentTemplate(prev => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          fields: prev.fields.map(f =>
+            f.id === active.fieldId ? { ...f, x: clamped.x, y: clamped.y } : f
+          )
+        }));
+      } else if (active.mode === 'resize' && active.handle) {
+        const totalRot = pageRot + active.fieldRotation;
+        const localDelta = rotateVector(screenDeltaMmX, screenDeltaMmY, -totalRot);
+
+        let newW = active.initialW;
+        let newH = active.initialH;
+
+        if (active.handle.includes('e')) {
+          newW = active.initialW + localDelta.x;
+          if (cfg.snapEnabled) newW = snapToGridMm(newW, cfg.gridSizeMm);
+          newW = Math.max(5, roundTo(newW, 1));
+        }
+        if (active.handle.includes('s')) {
+          newH = active.initialH + localDelta.y;
+          if (cfg.snapEnabled) newH = snapToGridMm(newH, cfg.gridSizeMm);
+          newH = Math.max(3, roundTo(newH, 1));
+        }
+
+        // Preserve the rotated top-left corner position during resize
+        const fRad = (active.fieldRotation * Math.PI) / 180;
+        const cosF = Math.cos(fRad);
+        const sinF = Math.sin(fRad);
+        const anchorX =
+          active.initialX + active.initialW / 2 + (-active.initialW / 2) * cosF - (-active.initialH / 2) * sinF;
+        const anchorY =
+          active.initialY + active.initialH / 2 + (-active.initialW / 2) * sinF + (-active.initialH / 2) * cosF;
+        const nextX = roundTo(anchorX - newW / 2 - ((-newW / 2) * cosF - (-newH / 2) * sinF), 1);
+        const nextY = roundTo(anchorY - newH / 2 - ((-newW / 2) * sinF + (-newH / 2) * cosF), 1);
+
+        setCurrentTemplate(prev => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          fields: prev.fields.map(f =>
+            f.id === active.fieldId
+              ? { ...f, x: nextX, y: nextY, width: newW, height: newH }
+              : f
+          )
+        }));
+      }
+    };
+
+    const handleWindowMouseUp = () => {
+      interactionRef.current = null;
+      setIsDragging(false);
+      setIsResizing(null);
+    };
+
+    window.addEventListener('mousemove', handleWindowMouseMove);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, [isDragging, isResizing]);
+
   const handleMouseUp = () => {
+    interactionRef.current = null;
     setIsDragging(false);
     setIsResizing(null);
   };
@@ -282,32 +343,42 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   // Keyboard navigation for precision nudge and font size adjustment
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!selectedFieldId) return;
+      if (!selectedFieldId || !selectedField) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
 
       const step = e.shiftKey ? 5 : 1; // 5mm or 1mm
+      const pageRot = currentTemplate.pageRotations?.[selectedField.pageNumber || 1] || 0;
 
-      if (e.key === 'ArrowLeft') {
+      let screenDx = 0;
+      let screenDy = 0;
+      if (e.key === 'ArrowLeft') screenDx = -step;
+      else if (e.key === 'ArrowRight') screenDx = step;
+      else if (e.key === 'ArrowUp') screenDy = -step;
+      else if (e.key === 'ArrowDown') screenDy = step;
+
+      if (screenDx !== 0 || screenDy !== 0) {
         e.preventDefault();
-        updateField({ ...selectedField!, x: Math.max(0, roundTo(selectedField!.x - step, 1)) });
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        updateField({ ...selectedField!, x: roundTo(selectedField!.x + step, 1) });
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        updateField({ ...selectedField!, y: Math.max(0, roundTo(selectedField!.y - step, 1)) });
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        updateField({ ...selectedField!, y: roundTo(selectedField!.y + step, 1) });
+        const localDelta = rotateVector(screenDx, screenDy, -pageRot);
+        const clamped = clampFieldToPaper(
+          selectedField.x + localDelta.x,
+          selectedField.y + localDelta.y,
+          selectedField.width,
+          selectedField.height,
+          selectedField.rotation || 0,
+          currentTemplate.widthMm,
+          currentTemplate.heightMm,
+          0
+        );
+        updateField({ ...selectedField, x: clamped.x, y: clamped.y });
       } else if (e.key === '[' || e.key === '{') {
-        if (selectedField && (selectedField.type === 'text' || selectedField.type === 'static-text')) {
+        if (selectedField.type === 'text' || selectedField.type === 'static-text') {
           e.preventDefault();
           const cur = (selectedField as any).fontSizePt || 11;
           const next = Math.max(4, Math.round((cur - 1) * 10) / 10);
           updateField({ ...selectedField, fontSizePt: next });
         }
       } else if (e.key === ']' || e.key === '}') {
-        if (selectedField && (selectedField.type === 'text' || selectedField.type === 'static-text')) {
+        if (selectedField.type === 'text' || selectedField.type === 'static-text') {
           e.preventDefault();
           const cur = (selectedField as any).fontSizePt || 11;
           const next = Math.min(72, Math.round((cur + 1) * 10) / 10);
@@ -321,7 +392,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedFieldId, selectedField]);
+  }, [selectedFieldId, selectedField, currentTemplate.pageRotations, currentTemplate.widthMm, currentTemplate.heightMm]);
 
   const updateField = (updated: TemplateField) => {
     setCurrentTemplate(prev => ({
@@ -343,13 +414,23 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   };
 
   const duplicateField = (field: TemplateField) => {
+    const clamped = clampFieldToPaper(
+      field.x + 5,
+      field.y + 5,
+      field.width,
+      field.height,
+      field.rotation || 0,
+      currentTemplate.widthMm,
+      currentTemplate.heightMm,
+      0
+    );
     const newField: TemplateField = {
       ...field,
       id: 'f-' + Date.now().toString(36) + '-' + Math.random().toString(36).substring(2, 5),
       name: `${field.name} (Copy)`,
       label: `${field.label} (Copy)`,
-      x: field.x + 5,
-      y: field.y + 5
+      x: clamped.x,
+      y: clamped.y
     };
     setCurrentTemplate(prev => ({
       ...prev,
@@ -489,6 +570,38 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
   const paperWidthPx = mmToScreenPx(currentTemplate.widthMm, zoom);
   const paperHeightPx = mmToScreenPx(currentTemplate.heightMm, zoom);
+  const activePageRot = currentTemplate.pageRotations?.[activePageNumber] || 0;
+  const activeRotSizeMm = getRotatedBoundingBoxSize(
+    currentTemplate.widthMm,
+    currentTemplate.heightMm,
+    activePageRot
+  );
+
+  const startResize = (
+    e: React.MouseEvent,
+    field: TemplateField,
+    pageNum: number,
+    handle: 'se' | 'e' | 's'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setActivePageNumber(pageNum);
+    setSelectedFieldId(field.id);
+    interactionRef.current = {
+      mode: 'resize',
+      handle,
+      fieldId: field.id,
+      pageNumber: pageNum,
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      initialX: field.x,
+      initialY: field.y,
+      initialW: field.width,
+      initialH: field.height,
+      fieldRotation: field.rotation || 0
+    };
+    setIsResizing(handle);
+  };
 
   return (
     <div 
@@ -763,10 +876,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           <div style={{ marginLeft: '24px' }}>
             <Ruler
               orientation="horizontal"
-              lengthMm={currentTemplate.widthMm}
+              lengthMm={activeRotSizeMm.width}
               zoom={zoom}
               unit={unit}
-              cursorPosMm={cursorPos.xMm}
+              cursorPosMm={rulerCursorPos.xMm}
             />
           </div>
         </div>
@@ -776,10 +889,10 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
           <div style={{ marginTop: '24px' }}>
             <Ruler
               orientation="vertical"
-              lengthMm={currentTemplate.heightMm}
+              lengthMm={activeRotSizeMm.height}
               zoom={zoom}
               unit={unit}
-              cursorPosMm={cursorPos.yMm}
+              cursorPosMm={rulerCursorPos.yMm}
             />
           </div>
         </div>
@@ -809,6 +922,9 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
               ? (isGradient ? `${bgImageUrl}, ${gradientValue}` : bgImageUrl)
               : (isGradient ? gradientValue : undefined);
 
+            const pageRot = currentTemplate.pageRotations?.[pageNum] || 0;
+            const rotPaperSize = getRotatedBoundingBoxSize(paperWidthPx, paperHeightPx, pageRot);
+
             return (
               <div 
                 key={`editor-page-block-${pageNum}`} 
@@ -826,7 +942,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                       ? 'bg-slate-800 text-white border-blue-500'
                       : 'bg-slate-700/80 hover:bg-slate-700 text-slate-300 border-slate-600'
                   }`}
-                  style={{ width: `${paperWidthPx}px` }}
+                  style={{ width: `${rotPaperSize.width}px` }}
                 >
                   <div className="flex items-center space-x-2 text-xs font-bold font-mono">
                     <span className={`w-2.5 h-2.5 rounded-full ${isActivePage ? 'bg-emerald-400 ring-2 ring-emerald-300/40 animate-pulse' : 'bg-slate-400'}`} />
@@ -920,22 +1036,33 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
                 {/* Actual Scaled Form Paper Canvas for Page pageNum */}
                 <div
-                  ref={isPage1 ? paperRef : undefined}
+                  className="relative flex items-center justify-center shrink-0"
+                  style={{
+                    width: `${rotPaperSize.width}px`,
+                    height: `${rotPaperSize.height}px`
+                  }}
+                >
+                <div
+                  ref={(el) => {
+                    pageRefs.current[pageNum] = el;
+                  }}
                   id={isPage1 ? "editor-paper-canvas" : `editor-paper-canvas-p${pageNum}`}
-                  className={`relative bg-white shadow-2xl transition-all border select-none ${
+                  className={`relative shrink-0 bg-white shadow-2xl transition-colors border select-none ${
                     isActivePage ? 'border-blue-500 ring-2 ring-blue-500/30' : 'border-slate-300 hover:border-slate-400'
                   }`}
                   style={{
                     width: `${paperWidthPx}px`,
                     height: `${paperHeightPx}px`,
+                    minWidth: `${paperWidthPx}px`,
+                    minHeight: `${paperHeightPx}px`,
                     backgroundColor: isGradient ? undefined : solidBgColor,
                     backgroundImage: computedBgImage,
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat',
-                    transform: currentTemplate.pageRotations?.[pageNum] ? `rotate(${currentTemplate.pageRotations[pageNum]}deg)` : undefined,
+                    transform: pageRot ? `rotate(${pageRot}deg)` : undefined,
                     transition: 'transform 0.3s ease'
                   }}
-                  onMouseMove={handlePaperMouseMove}
+                  onMouseMove={(e) => handlePaperMouseMove(pageNum, e)}
                 >
                   {/* Page 1-matched Royal Blue (#3f4d9b) 10mm Outer Border, 17mm Middle Divider Line & 10mm Vertical Middle Line on Page 2 */}
                   {pageNum === 2 && (
@@ -1025,16 +1152,23 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                           setSelectedFieldId(field.id);
                         }}
                         onMouseDown={(e) => {
+                          e.preventDefault();
                           e.stopPropagation();
                           setActivePageNumber(pageNum);
                           setSelectedFieldId(field.id);
-                          setIsDragging(true);
-                          setDragStart({
+                          interactionRef.current = {
+                            mode: 'drag',
+                            fieldId: field.id,
+                            pageNumber: pageNum,
                             mouseX: e.clientX,
                             mouseY: e.clientY,
                             initialX: field.x,
-                            initialY: field.y
-                          });
+                            initialY: field.y,
+                            initialW: field.width,
+                            initialH: field.height,
+                            fieldRotation: field.rotation || 0
+                          };
+                          setIsDragging(true);
                         }}
                       >
                         {/* Field Content Display based on type */}
@@ -1138,56 +1272,24 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                             {/* SE (Bottom-Right) Resize Handle */}
                             <div
                               className="absolute -bottom-1 -right-1 w-3 h-3 bg-blue-600 border border-white rounded-xs cursor-se-resize z-40"
-                              onMouseDown={(e) => {
-                                e.stopPropagation();
-                                setIsResizing('se');
-                                setResizeStart({
-                                  mouseX: e.clientX,
-                                  mouseY: e.clientY,
-                                  initialW: field.width,
-                                  initialH: field.height,
-                                  initialX: field.x,
-                                  initialY: field.y
-                                });
-                              }}
+                              onMouseDown={(e) => startResize(e, field, pageNum, 'se')}
                             />
                             {/* E (Right) Resize Handle */}
                             <div
                               className="absolute top-1/2 -right-1 -translate-y-1/2 w-2.5 h-3 bg-blue-600 border border-white rounded-xs cursor-e-resize z-40"
-                              onMouseDown={(e) => {
-                                e.stopPropagation();
-                                setIsResizing('e');
-                                setResizeStart({
-                                  mouseX: e.clientX,
-                                  mouseY: e.clientY,
-                                  initialW: field.width,
-                                  initialH: field.height,
-                                  initialX: field.x,
-                                  initialY: field.y
-                                });
-                              }}
+                              onMouseDown={(e) => startResize(e, field, pageNum, 'e')}
                             />
                             {/* S (Bottom) Resize Handle */}
                             <div
                               className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-3 h-2.5 bg-blue-600 border border-white rounded-xs cursor-s-resize z-40"
-                              onMouseDown={(e) => {
-                                e.stopPropagation();
-                                setIsResizing('s');
-                                setResizeStart({
-                                  mouseX: e.clientX,
-                                  mouseY: e.clientY,
-                                  initialW: field.width,
-                                  initialH: field.height,
-                                  initialX: field.x,
-                                  initialY: field.y
-                                });
-                              }}
+                              onMouseDown={(e) => startResize(e, field, pageNum, 's')}
                             />
                           </>
                         )}
                       </div>
                     );
                   })}
+                </div>
                 </div>
               </div>
             );

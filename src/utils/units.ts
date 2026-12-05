@@ -95,3 +95,78 @@ export function snapToGridMm(valueMm: number, gridSizeMm: number): number {
   if (gridSizeMm <= 0) return valueMm;
   return Math.round(valueMm / gridSizeMm) * gridSizeMm;
 }
+
+/**
+ * Rotate a 2D vector (dx, dy) clockwise by angleDeg degrees.
+ */
+export function rotateVector(dx: number, dy: number, angleDeg: number): { x: number; y: number } {
+  if (!angleDeg) return { x: dx, y: dy };
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: dx * cos - dy * sin,
+    y: dx * sin + dy * cos
+  };
+}
+
+/**
+ * Compute axis-aligned bounding box dimensions of a rectangle rotated around its center.
+ */
+export function getRotatedBoundingBoxSize(
+  width: number,
+  height: number,
+  rotationDeg = 0
+): { width: number; height: number } {
+  if (!rotationDeg) return { width, height };
+  const rad = (rotationDeg * Math.PI) / 180;
+  const absCos = Math.abs(Math.cos(rad));
+  const absSin = Math.abs(Math.sin(rad));
+  return {
+    width: width * absCos + height * absSin,
+    height: width * absSin + height * absCos
+  };
+}
+
+/**
+ * Clamp a field's (x, y) position so its rotated visual bounding box can move
+ * across every corner and side right up to the paper edges.
+ */
+export function clampFieldToPaper(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fieldRotationDeg: number,
+  paperWidthMm: number,
+  paperHeightMm: number,
+  snapGridMm = 0
+): { x: number; y: number } {
+  const rotBox = getRotatedBoundingBoxSize(width, height, fieldRotationDeg);
+  const offsetX = (width - rotBox.width) / 2;
+  const offsetY = (height - rotBox.height) / 2;
+
+  let visX = x + offsetX;
+  let visY = y + offsetY;
+
+  if (snapGridMm > 0) {
+    visX = snapToGridMm(visX, snapGridMm);
+    visY = snapToGridMm(visY, snapGridMm);
+  }
+
+  const rawMaxVisX = paperWidthMm - rotBox.width;
+  const minVisX = Math.min(0, rawMaxVisX);
+  const maxVisX = Math.max(0, rawMaxVisX);
+
+  const rawMaxVisY = paperHeightMm - rotBox.height;
+  const minVisY = Math.min(0, rawMaxVisY);
+  const maxVisY = Math.max(0, rawMaxVisY);
+
+  visX = Math.max(minVisX, Math.min(maxVisX, visX));
+  visY = Math.max(minVisY, Math.min(maxVisY, visY));
+
+  return {
+    x: roundTo(visX - offsetX, 1),
+    y: roundTo(visY - offsetY, 1)
+  };
+}

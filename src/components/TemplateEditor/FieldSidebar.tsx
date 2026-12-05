@@ -65,7 +65,9 @@ export const FieldSidebar: React.FC<FieldSidebarProps> = ({
     const valMm = toMm(rawVal, unit, dpi);
     onUpdateField({
       ...field,
-      [key]: Math.max(1, roundTo(valMm, 2))
+      [key]: key === 'width' || key === 'height'
+        ? Math.max(1, roundTo(valMm, 2))
+        : roundTo(valMm, 2)
     });
   };
 
