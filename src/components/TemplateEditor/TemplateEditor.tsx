@@ -1227,7 +1227,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                               justifyContent: (field as StaticField).textAlign === 'center' ? 'center' : (field as StaticField).textAlign === 'right' ? 'flex-end' : 'flex-start'
                             }}
                           >
-                            <span className="w-full text-center">{(field as StaticField).content}</span>
+                            <span
+                              className="w-full whitespace-nowrap"
+                              style={{ textAlign: (field as StaticField).textAlign || 'left' }}
+                            >
+                              {(field as StaticField).content}
+                            </span>
                           </div>
                         )}
 
